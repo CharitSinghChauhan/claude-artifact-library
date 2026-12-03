@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifact Library</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1rem; display: grid; gap: .85rem; }
+h1, h2 { margin: 0; line-height: 1.2; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.15rem; }
+form, section { display: grid; gap: .5rem; }
+[hidden] { display: none; }
+label { display: grid; gap: .2rem; font-size: .85rem; }
+input, textarea, button { font: inherit; padding: .45rem .6rem; border-radius: .35rem; }
+#find { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+#save { padding-top: 1rem; border-top: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
+textarea { min-height: 8rem; resize: vertical; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; padding: .45rem 0; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
+li span { flex: 1 1 12rem; overflow-wrap: anywhere; }
+#status { min-height: 1.3em; margin: 0; }
+button { cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+<h1>Artifact Library</h1>
+<form id="auth" autocomplete="off">
+<label>Local access token <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+</form>
+<form id="find">
+<label>Search <input id="q" type="search"></label>
+<button type="submit">Search</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+<ul id="list" aria-label="Results"></ul>
+<section id="hist" hidden>
+<h2>History</h2>
+<ul id="revs"></ul>
+</section>
+<form id="save">
+<h2>Save artifact</h2>
+<label>Artifact ID <input id="aid" required autocomplete="off"></label>
+<label>Revision <input id="rev" required autocomplete="off"></label>
+<label>Title <input id="title" required autocomplete="off"></label>
+<label>Content <textarea id="content" required></textarea></label>
+<label>Source URL <input id="src" type="url" autocomplete="off"></label>
+<button type="submit">Save</button>
+</form>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const setStatus = (t) => { $("status").textContent = t; };
+const wipe = (el) => { while (el.firstChild) el.removeChild(el.firstChild); };
+$("auth").addEventListener("submit", (event) => {
+  event.preventDefault();
+  $("q").focus();
+});
+addEventListener("pageshow", () => {
+  $("token").value = "";
+  wipe($("list"));
+  wipe($("revs"));
+  $("hist").hidden = true;
+  setStatus("");
+});
+async function api(path, opt) {
+  const t = $("token").value;
+  if (!t) throw new Error("Enter a token");
+  const headers = Object.assign({ Authorization: "Bearer " + t }, (opt && opt.headers) || {});
+  const r = await fetch(path, Object.assign({}, opt, { headers }));
+  if (!r.ok) throw new Error("Request failed (" + r.status + ")");
+  return r;
+}
+function row(title, rev, onHist, onDl, source) {
+  const li = document.createElement("li");
+  const s = document.createElement("span");
+  s.textContent = title + " · " + rev;
+  const h = document.createElement("button");
+  h.type = "button"; h.textContent = "History"; h.addEventListener("click", onHist);
+  const d = document.createElement("button");
+  d.type = "button"; d.textContent = "Download"; d.addEventListener("click", onDl);
+  li.append(s);
+  if (source && /^https?:\/\//i.test(source)) {
+    const link = document.createElement("a");
+    link.href = source;
+    link.textContent = "Open source";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    li.append(link);
+  }
+  if (onHist) li.append(h);
+  li.append(d);
+  return li;
+}
+async function download(id, rev) {
+  try {
+    const r = await api("/artifacts/" + encodeURIComponent(id) + "/" + encodeURIComponent(rev));
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    const extension = r.headers.get("content-disposition")?.includes('filename="artifact.html"') ? ".html" : ".txt";
+    a.download = id + "-" + rev + extension;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setStatus("Download started");
+  } catch (e) { setStatus(e.message || "Download failed"); }
+}
+async function history(id) {
+  try {
+    const data = await (await api("/artifacts/" + encodeURIComponent(id))).json();
+    const box = $("revs"); wipe(box);
+    const items = data.revisions || [];
+    $("hist").hidden = false;
+    if (!items.length) { setStatus("No history"); return; }
+    items.forEach((it) => box.append(row(it.title || id, String(it.revision), null, () => download(id, it.revision), it.source_url)));
+    setStatus(items.length + " revision(s)");
+  } catch (e) { setStatus(e.message || "History failed"); }
+}
+$("find").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const data = await (await api("/artifacts?q=" + encodeURIComponent($("q").value))).json();
+    const list = $("list"); wipe(list);
+    const items = data.items || [];
+    if (!items.length) { setStatus("No artifacts"); return; }
+    items.forEach((it) => list.append(row(it.title || it.artifact_id, String(it.revision), () => history(it.artifact_id), () => download(it.artifact_id, it.revision), it.source_url)));
+    setStatus(items.length + " found");
+  } catch (e) { setStatus(e.message || "Search failed"); }
+});
+$("save").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const body = { artifact_id: $("aid").value.trim(), revision: $("rev").value.trim(), title: $("title").value.trim(), content: $("content").value };
+  const src = $("src").value.trim();
+  if (src) body.source_url = src;
+  try {
+    await api("/artifacts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    setStatus("Saved");
+  } catch (e) { setStatus(e.message || "Save failed"); }
+});
+</script>
+</body>
+</html>

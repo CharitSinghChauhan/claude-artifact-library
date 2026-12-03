@@ -1,0 +1,120 @@
+Artifact Library
+
+A private, searchable archive for Claude artifacts. Users can import
+existing work, find an artifact by title or content, open its source,
+and download a saved revision.
+
+Claude integration
+
+Personal Claude. Start with private file import for existing artifacts
+and a custom MCP connector for deliberate saves of text and code. The
+connector needs a public HTTPS URL. File transfers are unavailable to
+custom connectors, so large or binary files use a separate upload.
+Anthropic's public documentation did not identify a general webhook for
+creation or updates in personal Claude accounts. Verify that the tool
+receives the full intended text before offering it as a reliable backup.
+
+Claude Code. This build includes an opt-in project hook that uploads standalone
+HTML files under artifacts/ after successful Claude Code Write and Edit calls.
+For artifacts published directly in Claude Code, native publish and update
+integration is separate. The file hook covers artifacts written to this folder.
+
+Claude Enterprise. With administrator approval and a scoped Compliance
+Access Key, poll the documented HTTP endpoints. Discover chat artifact
+version IDs through messages, and list published Code artifact revisions
+through the Code artifact endpoints. Use overlapping polling windows and
+deduplicate. The Code listing documents roughly 20 recent published
+versions. Treat Claude Docs and Sheets as current-content snapshots. Store
+the checkpoint after the corresponding data is durable.
+
+SDK decision. The Claude client SDK and its Files API are useful when our
+own Claude API workflow generates files. Those files are scoped to
+developer API workspaces. Use the Enterprise Compliance HTTP endpoints for
+archiving eligible existing Claude accounts. The core import, search,
+revision history, and downloads can ship without a Claude SDK dependency.
+
+Archive and storage
+
+Use a stable source artifact ID and revision ID within each workspace.
+Preserve old revisions and treat exact retries as the same save. Reject
+conflicting reuse of a revision ID. Persist the original before confirming
+a save. Track failed uploads and search indexing so that retries can recover.
+Keep originals private and let users choose which content may be indexed.
+Metadata-only search should be available where content indexing is disabled.
+
+Candidate storage includes service-managed Cloudflare R2 or AWS S3. Offer
+customer-owned AWS S3 with temporary credentials from a narrowly scoped IAM
+role and per-customer external ID. Make mirroring opt-in. Sign outbound
+creation and update notifications and keep their payload limited to
+identifiers and a link. Keep source URLs as metadata.
+
+R2 Standard includes 10 GB-month of storage per month, then charges
+$0.015 per additional GB-month. Internet egress is free and request
+charges can apply. Application hosting and database costs are separate.
+
+Implementation and verification
+
+The owner approved TypeScript and Node.js. The first Node build uses SQLite
+locally and has a browser UI for saving, searching, and downloading text
+revisions. The earlier Python prototype is reference code. The hosted
+database, object storage, and Claude connectors are separate milestones.
+
+Run the local build
+
+1. From this folder, use Node.js 24. No package installation is needed.
+2. Set ARTIFACT_TOKEN to a private token and run `node server.ts`.
+3. Open the printed loopback address and enter the same token in the UI.
+   Paste text to save the first revision, then search for it.
+4. Run `node --test server.test.ts auto-upload.test.ts` to verify the HTTP
+   workflow and the upload using simulated Claude Code tool events. The tests
+   create and remove their own temporary databases.
+
+The service listens on port 8765 by default. ARTIFACT_PORT overrides it.
+The default database is artifacts.db in the current directory.
+ARTIFACT_DB overrides that path. Back up the database to retain revisions.
+
+Enable Claude Code uploads
+
+1. Start the library server as above. In the terminal used to launch Claude
+   Code, set ARTIFACT_TOKEN to the same token and set ARTIFACT_LIBRARY_URL
+   to http://127.0.0.1:8765/artifacts, or to your full HTTPS upload URL.
+   Keep the token in the environment. Do not put it in project files.
+2. Start Claude Code from this project folder with Node.js 24 on PATH.
+   Ask it to create a standalone HTML artifact under artifacts/ using Write
+   or Edit. Use the same filename for later edits to keep its history.
+3. Uploads with changed content get a new revision. Repeats of the latest
+   content reuse the last revision. Repeating older content after an edit
+   creates a new revision. Use ARTIFACT_LIBRARY_PROJECT consistently if you
+   want the same file identity across copies of the project.
+4. To recover a failed upload or send a file created outside the hook, run
+   `node scripts/upload-artifact.ts artifacts/example.html` with the same
+   environment. The hook surfaces a failed upload in the Claude Code session.
+
+For a different project, copy the uploader and merge the hook and artifact
+instructions into that project's .claude/settings.json and CLAUDE.md.
+
+After approval, validate one create, update, retry, search and original
+download against real chosen storage. Validate the personal connector with
+an explicit save and the file uploader with a binary export. For Enterprise,
+verify one existing artifact and a subsequent revision with an authorized
+test organization. Simulate a rejected customer-bucket write and confirm
+that no revision is marked saved before its file is durable. No live Claude
+or cloud storage test has run yet.
+
+Official sources
+
+Claude exports
+https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them
+Custom connectors
+https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+Claude Code artifacts and Agent SDK
+https://code.claude.com/docs/en/artifacts
+https://code.claude.com/docs/en/agent-sdk/overview
+Developer Files API and Enterprise Compliance API
+https://platform.claude.com/docs/en/build-with-claude/files
+https://platform.claude.com/docs/en/manage-claude/compliance-content-data
+https://platform.claude.com/docs/en/manage-claude/compliance-activity-feed
+https://platform.claude.com/docs/en/api/http/compliance/apps/code/artifacts/list
+Storage pricing and access
+https://developers.cloudflare.com/r2/pricing/
+https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_third-party.html
